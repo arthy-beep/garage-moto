@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MotoAtelier 3D</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#1b1e22;--card:#252a30;--line:#414850;--txt:#f4f4f0;--mut:#b4bbc2;--acc:#ffb000;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:16px/1.45 Barlow,system-ui,sans-serif;background:var(--bg);color:var(--txt);height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+h1,h2{font-family:'Barlow Condensed',system-ui,sans-serif;line-height:1.1}
+h1{font-size:26px;margin-right:auto}
+button,select,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 12px;cursor:pointer}
+button.on{background:var(--acc);border-color:var(--acc);color:#181200;font-weight:600}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+header{padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:2px solid var(--acc)}
+/* Plaque d'immatriculation française */
+#form{display:flex;gap:8px}
+.plate{display:flex;background:#fff;border:2px solid #111;border-radius:6px;overflow:hidden}
+.plate i{width:18px;background:#039}
+#plate{width:150px;border:0;border-radius:0;background:#fff;color:#111;text-align:center;font:700 26px 'Barlow Condensed',monospace;letter-spacing:2px}
+.row{display:flex;gap:8px;overflow-x:auto;max-width:100%;padding:2px}
+.row>*{flex:none}
+#status{width:100%;color:var(--mut)}
+main{flex:1;display:flex;min-height:0}
+#view{flex:1;position:relative;min-width:0;min-height:0;touch-action:none}
+#view canvas{position:absolute;inset:0;display:block}
+#loading{padding:24px}
+#reset{position:absolute;right:8px;top:8px;z-index:1}
+aside{width:390px;overflow-y:auto;background:var(--card);border-left:2px solid var(--acc);padding:16px;display:none}
+body.open aside{display:block}
+aside h2{font-size:25px}
+.top{display:flex;gap:8px;justify-content:space-between;align-items:start}
+.data{border:1px solid var(--acc);border-radius:8px;padding:10px;margin:12px 0}
+aside ul{margin:6px 0 14px 20px}
+aside ol{list-style-position:inside}
+aside li.step{padding:10px 0;border-top:1px solid var(--line)}
+li.step label{display:inline-flex;gap:10px;cursor:pointer;width:calc(100% - 28px);vertical-align:top}
+input[type=checkbox]{min-height:0;width:26px;height:26px;flex:none;accent-color:var(--acc)}
+:checked+span{color:var(--mut);text-decoration:line-through}
+.tip{color:var(--acc);font-size:14px;margin-top:4px}
+progress{width:100%;accent-color:var(--acc)}
+footer{padding:8px 12px;border-top:1px solid var(--line)}
+footer label{display:flex;gap:12px;align-items:center}
+#explode{flex:1;min-width:0;accent-color:var(--acc);height:36px}
+@media(max-width:760px){
+ main{flex-direction:column}
+ aside{width:100%;flex:0 0 62%;border-left:0;border-top:2px solid var(--acc)}
+ body.open header{display:none}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>MotoAtelier 3D</h1>
+  <form id="form">
+    <div class="plate"><i></i><input id="plate" aria-label="Plaque d'immatriculation" placeholder="AA-123-BB" maxlength="9" autocomplete="off"><i></i></div>
+    <button class="on">Identifier</button>
+  </form>
+  <div class="row" id="quick">
+    <select id="family" aria-label="Choisir la famille à la main">
+      <option value="">Choix manuel…</option><option value="roadster">Roadster</option><option value="routiere">Routière</option><option value="custom">Custom</option>
+    </select>
+  </div>
+  <p id="status" role="status"></p>
+</header>
+<main>
+  <div id="view"><p id="loading">Chargement de la 3D… (connexion internet requise)</p><button id="reset">Recentrer</button></div>
+  <aside id="panel" aria-label="Tutoriel"></aside>
+</main>
+<footer>
+  <label>Vue éclatée <input type="range" id="explode" min="0" max="100" value="0"><output id="pct">0 %</output></label>
+  <div class="row" id="parts"></div>
+</footer>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+/* ===== Données simulées : à remplacer par une API SIV ===== */
+const PLATES={
+ 'AA-123-BB':{name:'Yamaha MT-07 (2019)',family:'roadster'},
+ 'CC-456-DD':{name:'BMW R 1250 RT (2021)',family:'routiere'},
+ 'EE-789-FF':{name:'Harley-Davidson Iron 883 (2020)',family:'custom'}
+};
+// Valeurs INDICATIVES : toujours vérifier dans le manuel d'atelier
+const SPECS={
+ roadster:{
+  drive:'Axe de roue arrière : environ 105 Nm. Flèche de chaîne : voir le manuel ou l\'étiquette.',
+  brake:'Double disque. Vis d\'étrier : environ 40 Nm.',
+  bars:'Poignée droite solidaire du tube d\'accélérateur à câbles.',
+  engine:'Bicylindre en ligne. Environ 2,6 L avec filtre, 10W-40. Bouchon : environ 43 Nm.'},
+ routiere:{
+  drive:'Transmission par cardan : il n\'y a pas de chaîne. Huile de couple conique selon le manuel.',
+  brake:'Double disque, ABS intégral. Vis d\'étrier : environ 38 Nm.',
+  bars:'Poignées chauffantes et accélérateur électronique : ne coupez aucun fil. La méthode générique ci-dessous ne suffit pas, suivez le manuel ou un atelier.',
+  engine:'Flat-twin. Environ 4 L, 5W-40. Bouchon : environ 42 Nm.'},
+ custom:{
+  drive:'Courroie crantée : ne jamais la graisser. Tension selon le manuel.',
+  brake:'Simple disque. Vis d\'étrier : environ 38 à 51 Nm.',
+  bars:'Visserie Torx. Vérifiez le jeu des câbles d\'accélérateur.',
+  engine:'V-twin à carter sec. Environ 2,6 L avec filtre, 20W-50. Vidange par la durite du réservoir d\'huile.'}
+};
+
+/* ===== Tutoriels : étape = "action|astuce" ===== */
+const tuto=(title,level,time,tools,steps)=>({title,level,time,tools,steps});
+const DRIVE={
+ roadster:tuto('Nettoyer et graisser la chaîne','Facile','30 min',['Béquille d\'atelier','Nettoyant chaîne (compatible joints)','Brosse douce','Chiffons','Graisse chaîne','Gants'],[
+  'Stabilisez la moto sur béquille, moteur coupé, point mort.|Ne lancez jamais le moteur pour faire tourner la roue : risque d\'amputation.',
+  'Protégez le pneu et le sol avec un carton.',
+  'Pulvérisez le nettoyant et brossez, en tournant la roue à la main.|Pas d\'essence ni de jet haute pression : les joints souffrent.',
+  'Essuyez et laissez sécher.|Gardez doigts et chiffon loin du pignon.',
+  'Contrôlez la flèche, les dents et les points durs.',
+  'Graissez l\'intérieur de la chaîne, maillon par maillon.',
+  'Attendez 15 min puis essuyez l\'excédent.|Aucune graisse sur le pneu ou le disque.']),
+ routiere:tuto('Contrôler la transmission à cardan','Facile','15 min',['Lampe','Chiffon propre','Manuel d\'atelier'],[
+  'Posez la moto sur la béquille centrale, moteur froid.',
+  'Cherchez des traces d\'huile autour du couple conique et des soufflets.|Une fuite près de la roue peut polluer le frein : ne roulez pas.',
+  'Vérifiez que les soufflets ne sont ni fendus ni déboîtés.',
+  'Secouez la roue arrière pour détecter un jeu anormal.|En cas de jeu ou de claquement, consultez un professionnel.',
+  'Vérifiez dans le carnet l\'échéance de vidange du couple conique.']),
+ custom:tuto('Contrôler la courroie de transmission','Facile','20 min',['Béquille d\'atelier','Lampe','Jauge de tension','Chiffon'],[
+  'Stabilisez la moto, moteur coupé.',
+  'Tournez la roue à la main et inspectez chaque dent.|Gardez les doigts loin des poulies.',
+  'Retirez les gravillons coincés avec précaution.|N\'utilisez pas d\'outil métallique tranchant.',
+  'Nettoyez à l\'eau et au chiffon, sans graisse ni solvant.',
+  'Mesurez la tension à la jauge et comparez au manuel.',
+  'Si fissure ou dent manquante, faites remplacer la courroie.|Une courroie abîmée peut casser en roulant.'])
+};
+const TUTOS={
+ brake:tuto('Remplacer les plaquettes avant','Avancé','45 min',['Clés Allen/Torx','Clé dynamométrique','Plaquettes neuves homologuées','Nettoyant frein','Repousse-piston'],[
+  'Stabilisez la moto et repérez le montage d\'origine avec des photos.|Freinage = sécurité vitale. Au moindre doute, confiez-le à un pro.',
+  'Surveillez le niveau du bocal de liquide de frein.|Le liquide attaque la peinture.',
+  'Déposez l\'étrier sans le laisser pendre par la durite.|Ne touchez pas au levier, étrier déposé.',
+  'Retirez goupille ou axe, puis les plaquettes usées.',
+  'Nettoyez l\'étrier et repoussez doucement les pistons.|Ne respirez pas la poussière, ne soufflez pas dessus.',
+  'Posez les plaquettes neuves, garniture côté disque.|Aucune graisse sur la garniture ou le disque.',
+  'Remontez et serrez au couple (les deux étriers si double disque).',
+  'Pompez le levier jusqu\'à retrouver une poignée ferme.|Obligatoire AVANT de rouler, puis rodage prudent sur 200 km.']),
+ bars:tuto('Démonter et remplacer les poignées','Facile','40 min',['Tournevis / clés Allen / Torx','Nettoyant frein ou alcool','Tournevis fin','Colle à poignées','Poignées compatibles'],[
+  'Contact coupé, photographiez câbles et commodos.',
+  'Déposez les embouts de guidon.|Vis parfois freinée au frein filet : utilisez l\'outil exact.',
+  'Glissez un tournevis fin sous la poignée et injectez de l\'alcool.|Ne forcez pas sur le tube d\'accélérateur ni les fils.',
+  'Retirez l\'ancienne poignée et nettoyez les résidus.',
+  'Encollez puis enfilez la neuve dans le bon sens.',
+  'Laissez sécher selon la notice de la colle.|Une poignée qui tourne en roulant est dangereuse.',
+  'Vérifiez que l\'accélérateur revient seul, guidon braqué des deux côtés.']),
+ engine:tuto('Contrôler et vidanger l\'huile moteur','Intermédiaire','45 min',['Bac de récupération','Clés adaptées','Clé à filtre','Clé dynamométrique','Huile et filtre','Joint neuf','Entonnoir, gants'],[
+  'Faites tourner le moteur quelques minutes puis coupez-le.|Huile et échappement brûlent : laissez tiédir.',
+  'Contrôlez le niveau selon le manuel (hublot ou jauge, position de la moto).',
+  'Placez le bac, ouvrez le remplissage puis la vidange.',
+  'Remplacez le filtre, joint neuf huilé.|Vérifiez que l\'ancien joint n\'est pas resté collé.',
+  'Refermez avec un joint neuf, au couple.|Trop serrer abîme le filetage du carter.',
+  'Ajoutez l\'huile progressivement en contrôlant le niveau.|Ne dépassez jamais le maximum.',
+  'Démarrez 1 min, coupez, cherchez les fuites et recontrôlez.',
+  'Déposez l\'huile usée en déchetterie.'])
+};
+// Raccourcis : identifiant de pièce → libellé
+const LABELS={drive:'Transmission',brake:'Frein avant',bars:'Poignées',engine:'Vidange'};
+// Pièce 3D cliquée → tutoriel
+const LINK={drive:'drive',rear:'drive',brake:'brake',front:'brake',bars:'bars',engine:'engine'};
+
+/* ===== Scène ===== */
+const $=id=>document.getElementById(id);
+const view=$('view');
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+view.appendChild(renderer.domElement);
+$('loading').remove();
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x2a3037);
+const camera=new THREE.PerspectiveCamera(40,1,.1,100);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.target.set(0,.85,0);
+controls.enableDamping=true;
+controls.enablePan=false;
+controls.minDistance=3;controls.maxDistance=11;
+controls.maxPolarAngle=Math.PI/2-.03;
+scene.add(new THREE.HemisphereLight(0xdde8ff,0x38302a,1.8));
+const sun=new THREE.DirectionalLight(0xffffff,2.5);
+sun.position.set(4,6,2.5);sun.castShadow=true;
+scene.add(sun);
+const back=new THREE.DirectionalLight(0xffb060,1.2);
+back.position.set(-2,4,-5);scene.add(back);
+const floor=new THREE.Mesh(new THREE.CircleGeometry(5,64),new THREE.MeshStandardMaterial({color:0x343a41,roughness:1}));
+floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;
+const grid=new THREE.GridHelper(8,16,0x626b75,0x454d56);grid.position.y=.005;
+scene.add(floor,grid);
+
+/* ===== Primitives ===== */
+const UP=new THREE.Vector3(0,1,0), V=(...a)=>new THREE.Vector3(...a);
+function add(g,geo,color,x=0,y=0,z=0,metal=.5,rough=.4){
+ const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color,metalness:metal,roughness:rough}));
+ m.position.set(x,y,z);m.castShadow=true;g.add(m);return m;
+}
+function tube(g,a,b,r,c){
+ const A=V(...a),B=V(...b),d=B.clone().sub(A);
+ const m=add(g,new THREE.CylinderGeometry(r,r,d.length(),14),c);
+ m.position.copy(A).add(B).multiplyScalar(.5);
+ m.quaternion.setFromUnitVectors(UP,d.normalize());return m;
+}
+const box=(g,w,h,d,c,x,y,z)=>add(g,new THREE.BoxGeometry(w,h,d),c,x,y,z);
+function disc(g,r,h,c,x,y,z){const m=add(g,new THREE.CylinderGeometry(r,r,h,28),c,x,y,z,.8,.3);m.rotation.x=Math.PI/2;return m}
+function blob(g,sx,sy,sz,c,x,y){const m=add(g,new THREE.SphereGeometry(1,28,18),c,x,y,0,.6,.25);m.scale.set(sx,sy,sz);return m}
+
+/* ===== Proportions et couleurs par famille ===== */
+const SHAPE={
+ roadster:{paint:0x1769d1,rim:0x2b2f34,xf:1.35,xr:1.25,rf:.62,rr:.63,tf:.11,tr:.15,head:1.45,barH:.14,barW:.55,seat:1.24,tank:[.48,.28,.29]},
+ routiere:{paint:0xc3cbd4,rim:0x8c949d,xf:1.45,xr:1.3,rf:.62,rr:.63,tf:.11,tr:.16,head:1.55,barH:.14,barW:.58,seat:1.24,tank:[.55,.3,.36]},
+ custom:{paint:0x14151a,rim:0x17181b,xf:1.65,xr:1.5,rf:.67,rr:.62,tf:.11,tr:.21,head:1.42,barH:.45,barW:.55,seat:.95,tank:[.42,.23,.22]}
+};
+let bike,groups={};
+
+function wheel(g,x,r,t,rim){
+ add(g,new THREE.TorusGeometry(r-t,t,16,48),0x0c0c0d,x,r,0,0,.9);
+ add(g,new THREE.TorusGeometry(r-2*t,.035,8,48),rim,x,r,0,.8,.3);
+ for(let i=0;i<5;i++)box(g,(r-2*t)*2,.045,.05,rim,x,r,0).rotation.z=i*Math.PI/5;
+ disc(g,.1,.3,0x8a9098,x,r,0);
+}
+// Chaîne, courroie ou cardan
+function transmission(g,f,p){
+ const side=f==='custom'?.24:-.24, rear=[-p.xr,p.rr], front=[-.28,.62];
+ if(f==='routiere'){
+  tube(g,[front[0],front[1],side],[rear[0],rear[1],side],.09,0x7d858e);
+  disc(g,.2,.14,0x9aa1a9,rear[0],rear[1],side);return;
+ }
+ const pts=[];
+ for(const [c,r,start] of [[rear,.24,90],[front,.12,-90]])
+  for(let a=start;a<=start+180;a+=30){const t=a*Math.PI/180;pts.push(V(c[0]+r*Math.cos(t),c[1]+r*Math.sin(t),side))}
+ const curve=new THREE.CatmullRomCurve3(pts,true);
+ disc(g,.21,.04,0xb9a46a,rear[0],rear[1],side);disc(g,.1,.07,0x9aa1a9,front[0],front[1],side);
+ if(f==='custom')add(g,new THREE.TubeGeometry(curve,100,.035,8,true),0x08080a,0,0,0,0,.8);
+ else for(const q of curve.getSpacedPoints(64))add(g,new THREE.SphereGeometry(.032,8,6),0xd5a53c,q.x,q.y,q.z,.9);
+}
+
+function buildBike(f){
+ if(bike){bike.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose()}});scene.remove(bike)}
+ const p=SHAPE[f], hx=p.xf-.5, chrome=0xc9ced4, dark=0x22262b;
+ bike=new THREE.Group();scene.add(bike);groups={};
+ // Chaque sous-ensemble a son vecteur d'écartement
+ const part=(id,x,y,z)=>{const g=new THREE.Group();g.userData={id,out:V(x,y,z)};bike.add(g);return groups[id]=g};
+ const frame=part('frame',0,0,0);
+ for(const z of [-.14,.14]){
+  tube(frame,[hx,p.head-.05,0],[-.3,.95,z],.055,dark);
+  tube(frame,[-.3,.95,z],[-.25,.55,z],.055,dark);
+  tube(frame,[hx,p.head-.1,0],[.35,.45,z],.045,dark);
+  tube(frame,[-.3,.92,z],[-p.xr+.2,p.seat-.08,z],.04,dark);
+  tube(frame,[-.25,.62,z*1.4],[-p.xr,p.rr,z*1.4],.06,dark);
+  tube(frame,[-.55,.8,z],[-p.xr+.3,p.seat-.08,z],.035,chrome); // amortisseur
+ }
+ tube(frame,[.45,.7,.3],[0,.36,.32],.055,chrome);
+ tube(frame,[0,.36,.32],[-p.xr-.1,f==='custom'?.4:.75,.36],.08,chrome); // échappement
+ blob(frame,.13,.13,.13,0xfff4c2,hx+.22,p.head-.2);
+ if(f==='routiere'){
+  blob(frame,.32,.28,.46,p.paint,hx+.17,p.head-.08);
+  const screen=box(frame,.04,.55,.55,0x9fd4ff,hx+.16,p.head+.38,0);
+  screen.rotation.z=.4;screen.material.transparent=true;screen.material.opacity=.35;
+  for(const z of [-.47,.47])box(frame,.6,.4,.24,p.paint,-p.xr+.05,1.04,z);
+  box(frame,.45,.3,.5,p.paint,-p.xr-.15,1.42,0);
+ }
+ const front=part('front',1,0,0);
+ wheel(front,p.xf,p.rf,p.tf,p.rim);
+ for(const z of [-.19,.19]){
+  tube(front,[p.xf,p.rf,z],[hx,p.head,z],.05,chrome);
+  tube(front,[p.xf,p.rf,z],[p.xf-.2,p.rf+(p.head-p.rf)*.4,z],.07,dark);
+ }
+ const brake=part('brake',.55,.15,f==='custom'?1:-1);
+ for(const z of f==='custom'?[-.2]:[-.16,.16]){
+  add(brake,new THREE.TorusGeometry(.25,.045,6,40),0xdfe3e7,p.xf,p.rf,z,.9,.25);
+  box(brake,.14,.24,.11,f==='custom'?0x555b63:0xd62f2f,p.xf-.27,p.rf+.02,z*1.2);
+ }
+ const rear=part('rear',-1.1,0,0);
+ wheel(rear,-p.xr,p.rr,p.tr,p.rim);
+ transmission(part('drive',-.45,0,f==='custom'?1.1:-1.1),f,p);
+ const bars=part('bars',.15,.9,0), by=p.head+p.barH;
+ for(const s of [-1,1]){
+  tube(bars,[hx,p.head,s*.13],[hx-.1,by,s*.22],.035,chrome);
+  tube(bars,[hx-.1,by,s*.22],[hx-.18,by,s*p.barW],.035,chrome);
+  tube(bars,[hx-.166,by,s*(p.barW-.19)],[hx-.182,by,s*(p.barW+.03)],.065,0x0b0b0c); // poignées
+  tube(bars,[hx-.1,by,s*(p.barW-.2)],[hx+.03,by-.03,s*p.barW],.018,dark); // leviers
+ }
+ tube(bars,[hx-.1,by,-.22],[hx-.1,by,.22],.035,chrome);
+ const tank=part('tank',-.1,1.1,0);
+ blob(tank,...p.tank,p.paint,.15,p.seat+.14);
+ box(tank,.8,.14,.3,0x17171a,-.6,p.seat,0);
+ const engine=part('engine',.1,.05,f==='custom'?1.25:-1.25);
+ box(engine,.68,.42,.4,0x555c65,.08,.6,0);
+ disc(engine,.2,.5,chrome,-.04,.6,0);
+ const cylinder=(a,b,r)=>{
+  tube(engine,a,b,r,0x747c86);
+  const A=V(...a),d=V(...b).sub(A);
+  for(let i=2;i<7;i++){ // ailettes
+   const q=A.clone().addScaledVector(d,i/7),n=d.clone().normalize().multiplyScalar(.014);
+   tube(engine,q.clone().sub(n).toArray(),q.clone().add(n).toArray(),r*1.3,0xaab1b9);
+  }
+ };
+ if(f==='roadster')for(const z of [-.13,.13])cylinder([.18,.68,z],[.45,1.08,z],.1);
+ if(f==='routiere')for(const s of [-1,1]){cylinder([.15,.68,s*.18],[.15,.68,s*.55],.14);box(engine,.34,.3,.12,dark,.15,.68,s*.6)}
+ if(f==='custom'){cylinder([.16,.75,0],[.42,1.15,0],.13);cylinder([0,.75,0],[-.24,1.15,0],.13)}
+ highlight();
+}
+
+/* ===== Interface ===== */
+let moto=null,family='roadster',selected=null;
+const done={}; // progression conservée pendant la session
+
+function highlight(){
+ const ids=selected?Object.keys(LINK).filter(k=>LINK[k]===selected):[];
+ for(const g of Object.values(groups))g.traverse(o=>{if(o.isMesh){o.material.emissive.set(ids.includes(g.userData.id)?0xff8800:0);o.material.emissiveIntensity=.55}});
+ document.querySelectorAll('#parts button').forEach(b=>b.classList.toggle('on',b.dataset.id===selected));
+}
+function open(id){
+ selected=id;document.body.classList.add('open');highlight();
+ const t=id==='drive'?DRIVE[family]:TUTOS[id];
+ const key=(moto?.name||family)+id;
+ const checks=done[key]??=t.steps.map(()=>false);
+ const data=moto?SPECS[family][id]:'Modèle non identifié : relevez les couples, quantités et références dans le manuel de votre moto.';
+ const panel=$('panel');
+ panel.innerHTML=`<div class="top"><h2>${t.title}</h2><button id="close" aria-label="Fermer">✕</button></div>
+  <p>Difficulté : ${t.level}<br>Durée estimée : ${t.time}</p>
+  <div class="data"><strong>${moto?moto.name:'Données du modèle'}</strong><br>${data}${moto?'<p class="tip">Valeurs indicatives, à confirmer dans le manuel d\'atelier.</p>':''}</div>
+  <strong>Outils nécessaires</strong><ul>${t.tools.map(o=>`<li>${o}</li>`).join('')}</ul>
+  <p id="count"></p><progress id="bar" max="${t.steps.length}"></progress>
+  <ol>${t.steps.map((s,i)=>{const [a,tip]=s.split('|');return `<li class="step"><label><input type="checkbox" data-i="${i}" ${checks[i]?'checked':''}><span>${a}</span></label>${tip?`<p class="tip">⚠️ ${tip}</p>`:''}</li>`}).join('')}</ol>`;
+ const progress=()=>{const n=checks.filter(Boolean).length;$('bar').value=n;$('count').textContent=n===checks.length?'Intervention terminée':`${n} étape(s) sur ${checks.length}`};
+ panel.onchange=e=>{checks[e.target.dataset.i]=e.target.checked;progress()};
+ $('close').onclick=close;
+ progress();panel.scrollTop=0;
+}
+function close(){selected=null;document.body.classList.remove('open');highlight()}
+
+// Vue du côté transmission (droite sur le Sportster, gauche ailleurs)
+const side=()=>family==='custom'?1:-1;
+const recenter=()=>{camera.position.set(1.8,2.4,6*side());controls.update()};
+function load(f,m){
+ family=f;moto=m;close();buildBike(f);recenter();
+ $('family').value=m?'':f;
+ $('status').textContent=m?`${m.name}, famille ${f==='routiere'?'routière':f}`:`Modèle générique (${f==='routiere'?'routière':f})`;
+}
+function identify(plate){
+ $('plate').value=plate;
+ const m=PLATES[plate];
+ if(m)load(m.family,m);
+ else $('status').textContent='Plaque inconnue. Utilisez « Choix manuel » pour sélectionner une famille.';
+}
+$('plate').oninput=e=>{
+ const v=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,7);
+ e.target.value=[v.slice(0,2),v.slice(2,5),v.slice(5)].filter(Boolean).join('-');
+};
+$('form').onsubmit=e=>{e.preventDefault();identify($('plate').value)};
+$('family').onchange=e=>e.target.value&&load(e.target.value,null);
+const button=(parent,label,fn,id='')=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.id=id;b.onclick=fn;$(parent).append(b)};
+for(const plate in PLATES)button('quick',plate,()=>identify(plate));
+for(const id in LABELS)button('parts',LABELS[id],()=>open(id),id);
+
+const slider=$('explode');
+slider.oninput=()=>$('pct').textContent=slider.value+' %';
+$('reset').onclick=recenter;
+
+/* ===== Sélection au clic / tap (ignore les rotations) ===== */
+const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
+let start=null;
+renderer.domElement.addEventListener('pointerdown',e=>start=e.isPrimary?[e.clientX,e.clientY]:null);
+renderer.domElement.addEventListener('pointerup',e=>{
+ if(!start||Math.hypot(e.clientX-start[0],e.clientY-start[1])>8)return;
+ const r=renderer.domElement.getBoundingClientRect();
+ pointer.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);
+ ray.setFromCamera(pointer,camera);
+ const hit=ray.intersectObject(bike,true)[0];
+ const id=hit&&LINK[hit.object.parent.userData.id];
+ if(id)open(id);
+});
+
+new ResizeObserver(()=>{
+ const w=view.clientWidth,h=view.clientHeight;
+ if(!w||!h)return;
+ renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();
+}).observe(view);
+
+let amount=0;
+renderer.setAnimationLoop(()=>{
+ amount+=(slider.value/100-amount)*.12;
+ for(const g of Object.values(groups))g.position.copy(g.userData.out).multiplyScalar(amount);
+ // Dézoom automatique sur écran étroit et en vue éclatée
+ const zoom=Math.min(1,camera.aspect/1.1)*(1-.18*amount);
+ if(Math.abs(zoom-camera.zoom)>.001){camera.zoom=zoom;camera.updateProjectionMatrix()}
+ controls.update();renderer.render(scene,camera);
+});
+
+identify('AA-123-BB');
+</script>
+</body>
+</html>

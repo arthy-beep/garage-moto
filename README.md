@@ -27,10 +27,7 @@ Puis ouvrez <http://localhost:8000>.
 
 ## Déployer sur GitHub Pages
 
-1. Créez un dépôt et ajoutez `index.html` et `README.md` à la racine.
-2. Ouvrez **Settings → Pages**.
-3. Source : **Deploy from a branch**, branche `main`, dossier `/ (root)`.
-4. Après une à deux minutes, le site est disponible sur `https://<utilisateur>.github.io/<depot>/`.
+https://arthy-beep.github.io/garage-moto/
 
 ## Remplacer les primitives par des fichiers `.glb`
 
